@@ -11,6 +11,7 @@ const CONFIDENCE_THRESHOLD = 0.5;
 const NMS_IOU_THRESHOLD = 0.45;
 
 function anchorCountForSize(inputSize: number): number {
+  'worklet';
   const s1 = inputSize / 8;
   const s2 = inputSize / 16;
   const s3 = inputSize / 32;
@@ -18,6 +19,7 @@ function anchorCountForSize(inputSize: number): number {
 }
 
 function iou(a: Detection, b: Detection): number {
+  'worklet';
   const ax1 = a.x;
   const ay1 = a.y;
   const ax2 = a.x + a.width;
@@ -43,10 +45,43 @@ function iou(a: Detection, b: Detection): number {
   return unionArea > 0 ? interArea / unionArea : 0;
 }
 
+function applyNMS(detections: Detection[]): Detection[] {
+  'worklet';
+  if (detections.length <= 1) return detections;
+
+  const sorted = detections.slice();
+  for (let i = 0; i < sorted.length - 1; i++) {
+    for (let j = i + 1; j < sorted.length; j++) {
+      if (sorted[j].confidence > sorted[i].confidence) {
+        const tmp = sorted[i];
+        sorted[i] = sorted[j];
+        sorted[j] = tmp;
+      }
+    }
+  }
+  const kept: Detection[] = [];
+
+  for (const det of sorted) {
+    let overlaps = false;
+    for (const k of kept) {
+      if (iou(det, k) > NMS_IOU_THRESHOLD) {
+        overlaps = true;
+        break;
+      }
+    }
+    if (!overlaps) {
+      kept.push(det);
+    }
+  }
+
+  return kept;
+}
+
 export function parseYoloOutput(
   tensor: Float32Array,
-  inputSize: number = 320,
+  inputSize: number,
 ): Detection[] {
+  'worklet';
   const numAnchors = anchorCountForSize(inputSize);
   const detections: Detection[] = [];
 
@@ -81,26 +116,4 @@ export function parseYoloOutput(
   }
 
   return applyNMS(detections);
-}
-
-function applyNMS(detections: Detection[]): Detection[] {
-  if (detections.length <= 1) return detections;
-
-  const sorted = [...detections].sort((a, b) => b.confidence - a.confidence);
-  const kept: Detection[] = [];
-
-  for (const det of sorted) {
-    let overlaps = false;
-    for (const k of kept) {
-      if (iou(det, k) > NMS_IOU_THRESHOLD) {
-        overlaps = true;
-        break;
-      }
-    }
-    if (!overlaps) {
-      kept.push(det);
-    }
-  }
-
-  return kept;
 }

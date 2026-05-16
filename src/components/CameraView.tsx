@@ -5,7 +5,6 @@ import {
   useCameraDevice,
   useFrameOutput,
 } from 'react-native-vision-camera';
-import { useResizePlugin } from 'vision-camera-resize-plugin';
 import type { Frame } from 'react-native-vision-camera';
 import { usePotholeModel } from '../hooks/usePotholeModel';
 import { parseYoloOutput, type Detection } from '../lib/yoloParser';
@@ -14,12 +13,12 @@ import { StatusBar } from './StatusBar';
 import { useAlert } from '../hooks/useAlert';
 
 const MODEL_INPUT_SIZE = 320;
+const PIXEL_COUNT = MODEL_INPUT_SIZE * MODEL_INPUT_SIZE * 3;
 
 export function CameraView() {
   const device = useCameraDevice('back');
   const { model, isLoading, error } = usePotholeModel();
   const { triggerAlert } = useAlert();
-  const { resize } = useResizePlugin();
 
   const [detections, setDetections] = useState<Detection[]>([]);
   const [fps, setFps] = useState(0);
@@ -31,7 +30,7 @@ export function CameraView() {
   const screenHeight = Dimensions.get('window').height;
 
   const frameOutput = useFrameOutput({
-    targetResolution: { width: 1280, height: 720 },
+    targetResolution: { width: MODEL_INPUT_SIZE, height: MODEL_INPUT_SIZE },
     pixelFormat: 'rgb',
     onFrame(frame: Frame) {
       'worklet';
@@ -40,16 +39,16 @@ export function CameraView() {
         return true;
       }
 
-      const resized = resize(frame, {
-        scale: { width: MODEL_INPUT_SIZE, height: MODEL_INPUT_SIZE },
-        pixelFormat: 'rgb',
-        dataType: 'float32',
-      });
+      const pixelBuffer = frame.getPixelBuffer();
+      const uint8 = new Uint8Array(pixelBuffer);
+      const float32 = new Float32Array(PIXEL_COUNT);
+      for (let i = 0; i < PIXEL_COUNT; i++) {
+        float32[i] = uint8[i] / 255.0;
+      }
 
       frame.dispose();
 
-      const arrayBuffer = resized.buffer as ArrayBuffer;
-      const result = model.runSync([arrayBuffer]);
+      const result = model.runSync([float32.buffer]);
       const output = new Float32Array(result[0]);
 
       const parsed = parseYoloOutput(output, MODEL_INPUT_SIZE);
